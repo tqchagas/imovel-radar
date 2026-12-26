@@ -1,15 +1,31 @@
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, JSON, Numeric, String, false, func
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    Numeric,
+    String,
+    false,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.db.base import Base
-from app.domain.slugs import street_search_text
+from app.domain.complement import complement_search_text
+from app.domain.slugs import street_number_key, street_search_text
 from app.models.portal_building import PortalBuilding
 
 
 class Transaction(Base):
     __tablename__ = "transactions"
+    __table_args__ = (
+        Index("ix_transactions_city_street_number_key", "city", "street_number_key"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     city: Mapped[str] = mapped_column(String(100), index=True)
@@ -22,8 +38,14 @@ class Transaction(Base):
         String(300), nullable=True, index=True
     )
     street_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    street_number_key: Mapped[str | None] = mapped_column(
+        String(30), nullable=True, index=True
+    )
     complement: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    postal_code: Mapped[str | None] = mapped_column(String(9), nullable=True)
+    complement_search: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    postal_code: Mapped[str | None] = mapped_column(
+        String(9), nullable=True, index=True
+    )
     neighborhood: Mapped[str] = mapped_column(String(150), index=True)
     construction_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     land_area: Mapped[float | None] = mapped_column(Numeric(14, 2), nullable=True)
@@ -73,6 +95,16 @@ class Transaction(Base):
         # Só cobre a escrita pelo ORM. A ingestão insere pelo Core e traz a
         # coluna pronta de `ParsedTransaction`.
         self.street_search = street_search_text(value)
+        return value
+
+    @validates("street_number")
+    def _sync_street_number_key(self, _key: str, value: str | None) -> str | None:
+        self.street_number_key = street_number_key(value)
+        return value
+
+    @validates("complement")
+    def _sync_complement_search(self, _key: str, value: str | None) -> str | None:
+        self.complement_search = complement_search_text(value)
         return value
 
     @property

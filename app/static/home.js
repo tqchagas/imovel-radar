@@ -1,6 +1,7 @@
 const {
   $,
   el,
+  attachAddressAutocomplete,
   fetchJson,
   formatCurrency,
   formatDate,
@@ -15,13 +16,13 @@ function linkTo(href, label) {
   return link;
 }
 
-/** "Rua Antônio de Albuquerque, 512" -> street + street_number. */
-function splitQuery(raw) {
-  const value = raw.trim();
-  if (!value) return {};
-  const match = value.match(/^(.*?)[,\s]+(\d+[A-Za-z]?)$/);
-  if (match) return { street: match[1].trim(), street_number: match[2] };
-  return { street: value };
+function goToSearch(paramsObj) {
+  const params = new URLSearchParams();
+  Object.entries(paramsObj).forEach(([key, value]) => {
+    if (value) params.set(key, value);
+  });
+  const query = params.toString();
+  window.location.assign(query ? `/busca?${query}` : '/busca');
 }
 
 function renderRanking(city, ranking) {
@@ -108,11 +109,25 @@ async function init() {
 
   const city = await mountChrome('home');
 
+  attachAddressAutocomplete($('hero-query'), {
+    getCity: () => city,
+    onSelect: (item) => {
+      if (item.kind === 'postal_code' && item.postal_code) {
+        goToSearch({ city, postal_code: item.postal_code });
+      } else {
+        goToSearch({
+          city,
+          street: item.street || item.label,
+          street_number: item.street_number || '',
+        });
+      }
+    },
+  });
+
   $('hero-form').addEventListener('submit', (event) => {
     event.preventDefault();
-    const params = new URLSearchParams(splitQuery($('hero-query').value));
-    if (city) params.set('city', city);
-    window.location.assign(`/busca?${params.toString()}`);
+    const raw = $('hero-query').value.trim();
+    goToSearch({ city, street: raw });
   });
 
   try {

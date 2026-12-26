@@ -6,14 +6,21 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.domain.address_query import merge_address_filters
 from app.domain.monetary_correction import competencia_de
-from app.domain.slugs import address_key, street_search_text
+from app.domain.slugs import address_key, street_search_tokens
 from app.ingestion.belo_horizonte import CITY as BELO_HORIZONTE_CITY
 from app.ingestion.belo_horizonte import parse_stream as parse_belo_horizonte
 from app.ingestion.loader import load_transactions
 from app.models.transaction import Transaction
+from app.schemas.search import ParsedQueryOut, SearchSuggestionOut
 from app.schemas.transaction import TransactionList, TransactionOut, UploadResult
 from app.services.deflator import carregar_deflator
+from app.services.search import (
+    apply_transaction_address_filters,
+    find_fuzzy_streets,
+    find_nearby_number_suggestions,
+)
 
 router = APIRouter()
 
@@ -36,8 +43,11 @@ SORTS = {
 def list_transactions(
     city: str | None = None,
     neighborhood: str | None = None,
+    q: str | None = None,
     street: str | None = None,
     street_number: str | None = None,
+    complement: str | None = None,
+    postal_code: str | None = None,
     min_value: float | None = None,
     max_value: float | None = None,
     min_area: float | None = None,
@@ -55,40 +65,127 @@ def list_transactions(
         raise HTTPException(
             status_code=400, detail=f"Unknown sort '{sort}'. Available: {list(SORTS)}"
         )
-    stmt = select(Transaction)
+    base_stmt = select(Transaction)
     if city:
-        stmt = stmt.where(Transaction.city == city)
+        base_stmt = base_stmt.where(Transaction.city == (address_key(city) or city))
     if neighborhood:
-        stmt = stmt.where(Transaction.neighborhood == neighborhood)
-    if street:
-        # Os dois lados viram a mesma forma normalizada antes de comparar:
-        # "São João", "sao joao" e "Av." encontram a linha que o cartório
-        # publicou como "RUA SAO JOAO". `ilike` sobre o texto cru não
-        # encontrava — o LIKE do banco só ignora caixa em ASCII, e acento
-        # digitado (ou faltando) virava resultado vazio.
-        termo = street_search_text(street)
-        if termo:
-            stmt = stmt.where(Transaction.street_search.like(f"%{termo}%"))
-    if street_number:
-        stmt = stmt.where(Transaction.street_number == street_number)
+        base_stmt = base_stmt.where(Transaction.neighborhood == neighborhood)
     if min_value is not None:
-        stmt = stmt.where(Transaction.declared_value >= min_value)
+        base_stmt = base_stmt.where(Transaction.declared_value >= min_value)
     if max_value is not None:
-        stmt = stmt.where(Transaction.declared_value <= max_value)
+        base_stmt = base_stmt.where(Transaction.declared_value <= max_value)
     if min_area is not None:
-        stmt = stmt.where(Transaction.built_area_acquired >= min_area)
+        base_stmt = base_stmt.where(Transaction.built_area_acquired >= min_area)
     if max_area is not None:
-        stmt = stmt.where(Transaction.built_area_acquired <= max_area)
+        base_stmt = base_stmt.where(Transaction.built_area_acquired <= max_area)
     if construction_type:
-        stmt = stmt.where(Transaction.construction_type == construction_type)
+        base_stmt = base_stmt.where(Transaction.construction_type == construction_type)
     if occupation_type:
-        stmt = stmt.where(Transaction.occupation_type == occupation_type)
+        base_stmt = base_stmt.where(Transaction.occupation_type == occupation_type)
     if date_from is not None:
-        stmt = stmt.where(Transaction.settlement_date >= date_from)
+        base_stmt = base_stmt.where(Transaction.settlement_date >= date_from)
     if date_to is not None:
-        stmt = stmt.where(Transaction.settlement_date <= date_to)
+        base_stmt = base_stmt.where(Transaction.settlement_date <= date_to)
 
+    has_address_input = any(
+        val and val.strip() for val in (q, street, street_number, complement, postal_code)
+    )
+    parsed = merge_address_filters(
+        q=q,
+        street=street,
+        street_number=street_number,
+        complement=complement,
+        postal_code=postal_code,
+    )
+    stmt = apply_transaction_address_filters(base_stmt, parsed)
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+
+    used_fallback: str | None = None
+    matched_street: str | None = None
+    suggestions: list[SearchSuggestionOut] = []
+
+    if total == 0 and has_address_input:
+        # 1. Número implícito no final ("Rua Copa 70"): tenta a frase inteira como rua.
+        if parsed.number_was_implicit and parsed.raw:
+            whole_tokens = street_search_tokens(parsed.raw)
+            if whole_tokens:
+                whole_stmt = apply_transaction_address_filters(
+                    base_stmt,
+                    parsed,
+                    override_street_tokens=whole_tokens,
+                    include_number=False,
+                )
+                whole_total = (
+                    db.scalar(select(func.count()).select_from(whole_stmt.subquery())) or 0
+                )
+                if whole_total > 0:
+                    stmt = whole_stmt
+                    total = whole_total
+                    used_fallback = "whole_query_as_street"
+
+        # 2. Erro de digitação ou tipo de logradouro trocado ("Av. Contorno" -> "Rua Contorno"):
+        # tenta ruas parecidas mantendo o número e demais filtros.
+        if total == 0 and parsed.street:
+            fuzzy_matches = find_fuzzy_streets(
+                db,
+                query_street=parsed.street,
+                city=city,
+                neighborhood=neighborhood,
+                limit=5,
+            )
+            if fuzzy_matches:
+                top = fuzzy_matches[0]
+                fuzzy_stmt = apply_transaction_address_filters(
+                    base_stmt,
+                    parsed,
+                    override_street_search=top.street_search,
+                )
+                fuzzy_total = (
+                    db.scalar(select(func.count()).select_from(fuzzy_stmt.subquery())) or 0
+                )
+                if fuzzy_total > 0:
+                    stmt = fuzzy_stmt
+                    total = fuzzy_total
+                    used_fallback = "fuzzy_street"
+                    matched_street = top.street
+                    suggestions = [
+                        SearchSuggestionOut(
+                            kind="fuzzy_street",
+                            label=m.street,
+                            street=m.street,
+                            street_number=parsed.street_number,
+                            neighborhood=m.neighborhood,
+                            transaction_count=m.transaction_count,
+                        )
+                        for m in fuzzy_matches[1:4]
+                    ]
+                else:
+                    # A rua parecida existe, mas talvez sem o número pedido:
+                    # oferece as ruas parecidas como sugestão acionável.
+                    suggestions = [
+                        SearchSuggestionOut(
+                            kind="fuzzy_street",
+                            label=m.street,
+                            street=m.street,
+                            neighborhood=m.neighborhood,
+                            transaction_count=m.transaction_count,
+                        )
+                        for m in fuzzy_matches[:4]
+                    ]
+
+        # 3. A rua existe exatamente, mas não há quitação nesse número:
+        # sugere a rua inteira e números vizinhos.
+        if total == 0 and parsed.street_tokens and parsed.street_number_key:
+            nearby = find_nearby_number_suggestions(
+                db,
+                parsed=parsed,
+                city=city,
+                neighborhood=neighborhood,
+                limit=4,
+            )
+            if nearby:
+                suggestions = nearby
+
     items = db.scalars(
         # id breaks ties so paging stays stable across requests.
         stmt.order_by(SORTS[sort], Transaction.id.desc()).limit(limit).offset(offset)
@@ -108,10 +205,29 @@ def list_transactions(
             if out.declared_value_corrected is not None and area > 0:
                 out.price_per_m2_corrected = out.declared_value_corrected / area
         saida.append(out)
+
+    parsed_out = (
+        ParsedQueryOut(
+            raw=parsed.raw or None,
+            street=parsed.raw if used_fallback == "whole_query_as_street" else parsed.street,
+            street_number=(
+                None if used_fallback == "whole_query_as_street" else parsed.street_number
+            ),
+            complement=parsed.complement,
+            postal_code=parsed.postal_code,
+            used_fallback=used_fallback,
+            matched_street=matched_street,
+        )
+        if has_address_input
+        else None
+    )
+
     return TransactionList(
         total=total,
         items=saida,
         correction_reference=deflator.referencia if deflator else None,
+        parsed_query=parsed_out,
+        suggestions=suggestions,
     )
 
 

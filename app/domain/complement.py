@@ -8,7 +8,7 @@ import unicodedata
 # Longest-first alternation so APTO/APT win over AP, etc.
 _PREFIX_RULES: list[tuple[re.Pattern[str], str]] = [
     (
-        re.compile(r"^(APARTAMENTO|APTO|APT\.?|AP)(?=\s|\d|$)", re.IGNORECASE),
+        re.compile(r"^(APARTAMENTO|APTO\.?|APT\.?|AP\.?)(?=\s|\d|$)", re.IGNORECASE),
         "APT",
     ),
     (
@@ -67,3 +67,18 @@ def normalize_complement(raw: str | None) -> str | None:
             return f"{token} {rest}".strip() if rest else token
 
     return stripped
+
+
+def complement_search_text(raw: str | None) -> str | None:
+    """Forma minúscula sem acento/pontuação do complemento para busca textual."""
+    normalized = normalize_complement(raw)
+    if not normalized:
+        return None
+    cleaned = re.sub(r"[^a-z0-9]+", " ", normalized.lower()).strip()
+    return cleaned or None
+
+
+def complement_search_tokens(raw: str | None) -> tuple[str, ...]:
+    """Tokens do complemento para busca por palavra."""
+    text = complement_search_text(raw)
+    return tuple(text.split()) if text else ()

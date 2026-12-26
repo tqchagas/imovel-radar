@@ -326,6 +326,158 @@ async function resolveNeighborhood(city, slug) {
   return names.find((name) => slugify(name) === slug) || '';
 }
 
+const SUGGEST_KIND_LABELS = {
+  address: 'Endereço',
+  street: 'Rua',
+  postal_code: 'CEP',
+  fuzzy_street: 'Sugestão',
+  nearby_number: 'Vizinho',
+};
+
+/** Autocomplete de rua, número e CEP ligado ao endpoint `/search/suggest`. */
+function attachAddressAutocomplete(input, { getCity, onSelect }) {
+  if (!input || !input.parentElement) return null;
+  const host = input.parentElement;
+  const listId = `${input.id || 'search'}-suggestions`;
+  const list = el('div', 'autocomplete-list');
+  list.id = listId;
+  list.setAttribute('role', 'listbox');
+  list.hidden = true;
+  host.appendChild(list);
+
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-controls', listId);
+  input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('autocomplete', 'off');
+
+  let items = [];
+  let activeIndex = -1;
+  let timer = null;
+  let reqSeq = 0;
+
+  function close() {
+    items = [];
+    activeIndex = -1;
+    list.hidden = true;
+    list.innerHTML = '';
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+
+  function highlight(index) {
+    activeIndex = index;
+    const nodes = list.querySelectorAll('.autocomplete-item');
+    nodes.forEach((node, idx) => {
+      const active = idx === activeIndex;
+      node.classList.toggle('is-active', active);
+      node.setAttribute('aria-selected', String(active));
+    });
+    if (activeIndex >= 0 && nodes[activeIndex]) {
+      input.setAttribute('aria-activedescendant', nodes[activeIndex].id);
+      nodes[activeIndex].scrollIntoView({ block: 'nearest' });
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function choose(item) {
+    close();
+    if (typeof onSelect === 'function') onSelect(item);
+  }
+
+  function render(suggestions) {
+    items = suggestions || [];
+    activeIndex = -1;
+    list.innerHTML = '';
+    if (!items.length) {
+      close();
+      return;
+    }
+    items.forEach((item, index) => {
+      const option = el('button', 'autocomplete-item');
+      option.type = 'button';
+      option.id = `${listId}-opt-${index}`;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', 'false');
+
+      const main = el('span', 'autocomplete-main');
+      main.appendChild(el('span', 'autocomplete-title', item.label));
+      const meta = [];
+      if (item.neighborhood) meta.push(item.neighborhood);
+      if (item.transaction_count) {
+        meta.push(
+          item.transaction_count === 1
+            ? '1 quitação'
+            : `${formatInteger(item.transaction_count)} quitações`
+        );
+      }
+      if (meta.length) main.appendChild(el('span', 'autocomplete-sub', meta.join(' · ')));
+
+      option.append(
+        main,
+        el('span', 'autocomplete-badge', SUGGEST_KIND_LABELS[item.kind] || 'Endereço')
+      );
+
+      option.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        choose(item);
+      });
+      list.appendChild(option);
+    });
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+  }
+
+  async function queryNow() {
+    const q = input.value.trim();
+    if (q.length < 2) {
+      close();
+      return;
+    }
+    const seq = ++reqSeq;
+    const city = typeof getCity === 'function' ? getCity() : '';
+    try {
+      const data = await fetchJson('/search/suggest', { q, city, limit: 8 });
+      if (seq !== reqSeq || document.activeElement !== input) return;
+      render(data.items || []);
+    } catch {
+      if (seq === reqSeq) close();
+    }
+  }
+
+  input.addEventListener('input', () => {
+    window.clearTimeout(timer);
+    if (input.value.trim().length < 2) {
+      close();
+      return;
+    }
+    timer = window.setTimeout(queryNow, 180);
+  });
+
+  input.addEventListener('keydown', (event) => {
+    if (list.hidden || !items.length) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      highlight(activeIndex < items.length - 1 ? activeIndex + 1 : 0);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      highlight(activeIndex > 0 ? activeIndex - 1 : items.length - 1);
+    } else if (event.key === 'Enter' && activeIndex >= 0) {
+      event.preventDefault();
+      choose(items[activeIndex]);
+    } else if (event.key === 'Escape') {
+      close();
+    }
+  });
+
+  input.addEventListener('blur', () => {
+    window.setTimeout(close, 120);
+  });
+
+  return { close };
+}
+
 window.IR = {
   API_BASE,
   lateRegistrationNote,
@@ -354,6 +506,7 @@ window.IR = {
   unslugCity,
   neighborhoodUrl,
   resolveNeighborhood,
+  attachAddressAutocomplete,
   compareKeyOf,
   readCompare,
   writeCompare,

@@ -15,7 +15,7 @@ from app.domain.property_history import (
     key_from_transaction,
     streets_match,
 )
-from app.domain.slugs import slugify, stored_city
+from app.domain.slugs import slugify, stored_city, street_number_key
 from app.models.transaction import Transaction
 from app.schemas.property import PropertyOut, PropertySummaryOut, TimelinePointOut
 from app.schemas.transaction import TransactionOut
@@ -25,12 +25,15 @@ from app.services.deflator import carregar_deflator
 def fetch_building_candidates(
     db: Session, city: str, street: str, street_number: str | None
 ) -> list[Transaction]:
-    number_key = normalize_street_key(street_number)
-    if number_key == "-":
-        number_key = ""
+    raw_number = normalize_street_key(street_number)
+    if raw_number == "-":
+        raw_number = ""
+    num_key = street_number_key(raw_number) if raw_number else None
     stmt = select(Transaction).where(Transaction.city == stored_city(city))
-    if number_key:
-        stmt = stmt.where(func.upper(func.trim(Transaction.street_number)) == number_key)
+    if num_key:
+        stmt = stmt.where(Transaction.street_number_key == num_key)
+    elif raw_number:
+        stmt = stmt.where(func.upper(func.trim(Transaction.street_number)) == raw_number)
     else:
         stmt = stmt.where(
             (Transaction.street_number.is_(None))

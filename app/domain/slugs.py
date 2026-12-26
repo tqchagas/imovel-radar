@@ -80,7 +80,71 @@ STREET_TYPE_CANONICAL = {
     "bec": "beco",
     "trv": "travessa",
     "tv": "travessa",
+    "lrg": "largo",
+    "lg": "largo",
+    "vdt": "viaduto",
+    "vd": "viaduto",
+    "vla": "viela",
+    "vl": "viela",
+    "pass": "passagem",
+    "serv": "servidao",
+    "conj": "conjunto",
+    "jd": "jardim",
 }
+
+STREET_TYPE_CANONICAL_VALUES = frozenset(STREET_TYPE_CANONICAL.values())
+
+# Abreviações de títulos e nomes próprios recorrentes em logradouros no ITBI e
+# no cadastro da prefeitura (ex.: "DR" vs "DOUTOR", "PROF" vs "PROFESSOR").
+STREET_TOKEN_ALIASES = {
+    "dr": "doutor",
+    "dra": "doutora",
+    "prof": "professor",
+    "profa": "professora",
+    "eng": "engenheiro",
+    "enga": "engenheira",
+    "pres": "presidente",
+    "gov": "governador",
+    "gen": "general",
+    "cel": "coronel",
+    "maj": "major",
+    "cap": "capitao",
+    "ten": "tenente",
+    "mal": "marechal",
+    "alm": "almirante",
+    "brig": "brigadeiro",
+    "des": "desembargador",
+    "cons": "conselheiro",
+    "sen": "senador",
+    "dep": "deputado",
+    "min": "ministro",
+    "pe": "padre",
+    "mons": "monsenhor",
+    "sta": "santa",
+    "sto": "santo",
+    "visc": "visconde",
+    "com": "comendador",
+    "ver": "vereador",
+    "pref": "prefeito",
+    "jorn": "jornalista",
+    "maest": "maestro",
+    "sgt": "sargento",
+    "ns": "nossa senhora",
+}
+
+# Mapa reverso para buscas em tabelas antigas ou colunas que ainda guardam
+# abreviações (ex.: `PortalBuilding.street_key` ou `MarketComparable.rua_normalizada`).
+STREET_TOKEN_VARIANTS: dict[str, tuple[str, ...]] = {}
+for _abbr, _full in STREET_TOKEN_ALIASES.items():
+    if " " in _full:
+        continue
+    STREET_TOKEN_VARIANTS[_full] = tuple(
+        sorted({*STREET_TOKEN_VARIANTS.get(_full, (_full,)), _abbr})
+    )
+
+# Conectivos opcionais na busca por tokens: "Av. Contorno" encontra
+# "AVE DO CONTORNO", e "Rua Bahia" encontra "RUA DA BAHIA".
+STREET_STOPWORDS = frozenset({"de", "da", "do", "das", "dos", "e"})
 
 
 def street_key(value: str | None) -> str | None:
@@ -102,11 +166,85 @@ def street_key(value: str | None) -> str | None:
 def street_search_text(value: str | None) -> str | None:
     """A forma da rua que a busca por texto compara nos dois lados.
 
-    `street_key` já resolve acento, caixa e a abreviação do logradouro; aqui só
-    o separador muda de `_` para espaço. A diferença importa: `_` é curinga de
-    um caractere no LIKE, e o que o usuário digita vira padrão de busca. Como a
-    normalização só deixa passar `[a-z0-9 ]`, nenhum curinga sobrevive a ela e
-    o padrão não precisa de escape.
+    `street_key` já resolve acento, caixa e a abreviação do logradouro; aqui o
+    separador muda de `_` para espaço e abreviações comuns de títulos (Dr.,
+    Prof., Pe., Sta., N. S.) são expandidas para a forma por extenso. Como a
+    normalização só deixa passar `[a-z0-9 ]`, nenhum curinga de LIKE sobrevive.
     """
     key = street_key(value)
-    return key.replace("_", " ") if key else None
+    if not key:
+        return None
+    text = key.replace("_", " ")
+    text = re.sub(r"\bn s\b", "nossa senhora", text)
+    parts = text.split()
+    expanded: list[str] = []
+    for index, token in enumerate(parts):
+        if index > 0 and token in STREET_TOKEN_ALIASES:
+            expanded.extend(STREET_TOKEN_ALIASES[token].split())
+        elif index == 0 and len(parts) > 1 and token in STREET_TOKEN_ALIASES:
+            expanded.extend(STREET_TOKEN_ALIASES[token].split())
+        else:
+            expanded.append(token)
+    return " ".join(expanded) or None
+
+
+def street_search_tokens(value: str | None) -> tuple[str, ...]:
+    """Tokens significativos da rua para busca com AND por palavra.
+
+    Ignora conectivos (`de`, `da`, `do`, `das`, `dos`, `e`), mantendo-os caso
+    sejam os únicos termos digitados.
+    """
+    normalized = street_search_text(value)
+    if not normalized:
+        return ()
+    tokens = normalized.split()
+    significant = [token for token in tokens if token not in STREET_STOPWORDS]
+    return tuple(significant or tokens)
+
+
+def strip_street_type(value: str | None) -> str:
+    """Remove o tipo de logradouro inicial (`rua`, `avenida`, etc.) para comparar nomes."""
+    normalized = street_search_text(value)
+    if not normalized:
+        return ""
+    tokens = normalized.split()
+    if len(tokens) > 1 and tokens[0] in STREET_TYPE_CANONICAL_VALUES:
+        tokens = tokens[1:]
+    significant = [t for t in tokens if t not in STREET_STOPWORDS]
+    return " ".join(significant or tokens)
+
+
+def street_number_key(value: str | None) -> str | None:
+    """Normaliza o número do imóvel para comparação consistente entre fontes.
+
+    Remove zeros à esquerda da parte numérica, unifica caixa e remove espaços ou
+    hífens entre número e letra (`"0123-A"` e `"123 A"` viram `"123a"`).
+    Valores sem número (`"S/N"`, `"-"`) viram `None`.
+    """
+    if value is None:
+        return None
+    decomposed = unicodedata.normalize("NFKD", str(value))
+    ascii_value = decomposed.encode("ascii", "ignore").decode("ascii").lower().strip()
+    cleaned = re.sub(r"[^a-z0-9/]+", "", ascii_value).strip("/")
+    if not cleaned or cleaned in {"sn", "s/n", "semnumero"}:
+        return None
+    if "/" not in cleaned:
+        match = re.fullmatch(r"(\d+)([a-z]*)", cleaned)
+        if match:
+            digits = match.group(1).lstrip("0") or "0"
+            return f"{digits}{match.group(2)}"
+    return cleaned
+
+
+def postal_code_digits(value: str | None) -> str | None:
+    """Extrai 8 dígitos de um CEP brasileiro válido, ou `None`."""
+    if value is None:
+        return None
+    digits = re.sub(r"\D+", "", str(value))
+    return digits if len(digits) == 8 else None
+
+
+def format_postal_code(value: str | None) -> str | None:
+    """Formata um CEP válido como `XXXXX-XXX`, ou `None`."""
+    digits = postal_code_digits(value)
+    return f"{digits[:5]}-{digits[5:]}" if digits else None

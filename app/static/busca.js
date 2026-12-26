@@ -1,6 +1,7 @@
 const {
   $,
   el,
+  attachAddressAutocomplete,
   chevron,
   emptyState,
   fetchJson,
@@ -43,6 +44,8 @@ const FILTER_IDS = [
   'neighborhood',
   'street',
   'street_number',
+  'complement',
+  'postal_code',
   'min_value',
   'max_value',
   'min_area',
@@ -57,6 +60,8 @@ const CHIP_LABELS = {
   neighborhood: (v) => v,
   street: (v) => `Rua: ${v}`,
   street_number: (v) => `Nº ${v}`,
+  complement: (v) => `Compl.: ${v}`,
+  postal_code: (v) => `CEP ${v}`,
   min_value: (v) => `A partir de ${formatCurrency(Number(v))}`,
   max_value: (v) => `Até ${formatCurrency(Number(v))}`,
   min_area: (v) => `≥ ${v} m²`,
@@ -72,6 +77,8 @@ let totalResults = 0;
 let view = window.localStorage.getItem(VIEW_KEY) === 'cards' ? 'cards' : 'tabela';
 let neighborhoodMedians = new Map();
 let relaxSuggestion = null;
+let lastParsedQuery = null;
+let lastSuggestions = [];
 
 const filterValues = () =>
   Object.fromEntries(
@@ -110,6 +117,9 @@ function readUrl() {
     const value = params.get(id);
     if (value !== null) $(id).value = value;
   });
+  if (!$('street').value && params.get('q')) {
+    $('street').value = params.get('q');
+  }
   const sort = params.get('sort');
   if (sort) $('sort').value = sort;
   const page = params.get('page');
@@ -127,27 +137,86 @@ function writeUrl() {
 
 /* —— Filtros ativos ————————————————————————————— */
 
+function applyParsedWithout(droppedKey) {
+  const p = lastParsedQuery || {};
+  $('street').value = droppedKey === 'street' ? '' : (p.street || '');
+  $('street_number').value = droppedKey === 'street_number' ? '' : (p.street_number || '');
+  $('complement').value = droppedKey === 'complement' ? '' : (p.complement || '');
+  $('postal_code').value = droppedKey === 'postal_code' ? '' : (p.postal_code || '');
+  currentPage = 0;
+  search();
+}
+
+function addChip(box, label, onRemove, title = 'Remover filtro') {
+  const chip = el('button', 'chip');
+  chip.type = 'button';
+  chip.append(document.createTextNode(label), el('span', 'x', '✕'));
+  chip.title = title;
+  chip.addEventListener('click', onRemove);
+  box.appendChild(chip);
+}
+
 function renderChips() {
   const box = $('active-filters');
   box.innerHTML = '';
-  const active = Object.entries(filterValues()).filter(([id]) => id !== 'city');
+  const values = filterValues();
+  const active = Object.entries(values).filter(([id]) => id !== 'city');
   if (!active.length) return;
+
+  // Quando o usuário digitou um endereço composto na barra principal (ex.:
+  // "Rua XYZ numero 123 apto 402"), mostramos os componentes que o servidor
+  // extraiu como chips separados para permitir remover só o número ou só o
+  // complemento em um clique.
+  const parsed = lastParsedQuery;
+  const hasParsedSplit = Boolean(
+    values.street
+      && parsed
+      && parsed.raw === values.street.trim()
+      && (
+        (!values.street_number && parsed.street_number)
+        || (!values.complement && parsed.complement)
+        || (!values.postal_code && parsed.postal_code)
+      )
+  );
 
   box.appendChild(el('span', 'label', 'Filtros ativos'));
   active.forEach(([id, value]) => {
-    const chip = el('button', 'chip');
-    chip.type = 'button';
-    chip.append(
-      document.createTextNode((CHIP_LABELS[id] || ((v) => v))(value)),
-      el('span', 'x', '✕')
-    );
-    chip.title = 'Remover filtro';
-    chip.addEventListener('click', () => {
+    if (id === 'street' && hasParsedSplit) {
+      if (parsed.street) {
+        addChip(box, CHIP_LABELS.street(parsed.street), () => applyParsedWithout('street'));
+      }
+      if (!values.street_number && parsed.street_number) {
+        addChip(
+          box,
+          CHIP_LABELS.street_number(parsed.street_number),
+          () => applyParsedWithout('street_number'),
+          'Remover apenas o número interpretado da busca'
+        );
+      }
+      if (!values.complement && parsed.complement) {
+        addChip(
+          box,
+          CHIP_LABELS.complement(parsed.complement),
+          () => applyParsedWithout('complement'),
+          'Remover apenas o complemento interpretado da busca'
+        );
+      }
+      if (!values.postal_code && parsed.postal_code) {
+        addChip(
+          box,
+          CHIP_LABELS.postal_code(parsed.postal_code),
+          () => applyParsedWithout('postal_code'),
+          'Remover apenas o CEP interpretado da busca'
+        );
+      }
+      return;
+    }
+
+    addChip(box, (CHIP_LABELS[id] || ((v) => v))(value), () => {
       $(id).value = '';
       currentPage = 0;
       search();
     });
-    box.appendChild(chip);
   });
 
   const clear = el('button', 'link-button', 'Limpar tudo');
@@ -162,11 +231,58 @@ function renderChips() {
   box.appendChild(clear);
 }
 
+function applySuggestion(suggestion) {
+  if (suggestion.kind === 'postal_code' && suggestion.postal_code) {
+    $('street').value = '';
+    $('street_number').value = '';
+    $('postal_code').value = suggestion.postal_code;
+  } else if (suggestion.kind === 'address' || suggestion.kind === 'nearby_number') {
+    $('street').value = suggestion.street || '';
+    $('street_number').value = suggestion.street_number || '';
+    $('postal_code').value = '';
+  } else {
+    $('street').value = suggestion.street || '';
+    $('street_number').value = '';
+    $('postal_code').value = '';
+  }
+  currentPage = 0;
+  search();
+}
+
+function renderSearchNotice() {
+  const notice = $('search-notice');
+  notice.innerHTML = '';
+  if (lastParsedQuery?.used_fallback === 'fuzzy_street' && lastParsedQuery.matched_street) {
+    notice.appendChild(
+      document.createTextNode(
+        `Sem quitações exatas para "${lastParsedQuery.raw || $('street').value}" — exibindo resultados para `
+      )
+    );
+    notice.appendChild(el('strong', null, lastParsedQuery.matched_street));
+    notice.appendChild(document.createTextNode('.'));
+    if (lastSuggestions.length) {
+      notice.appendChild(document.createTextNode(' Outras ruas parecidas: '));
+      lastSuggestions.slice(0, 3).forEach((s, idx) => {
+        if (idx > 0) notice.appendChild(document.createTextNode(' · '));
+        const btn = el('button', 'link-button', s.label);
+        btn.type = 'button';
+        btn.addEventListener('click', () => applySuggestion(s));
+        notice.appendChild(btn);
+      });
+    }
+    notice.hidden = false;
+    return;
+  }
+  notice.hidden = true;
+}
+
 /* —— Sem resultados ————————————————————————————— */
 
 /* Narrowest filter first: dropping it is the widest single step back. */
 const RELAX_ORDER = [
+  'complement',
   'street_number',
+  'postal_code',
   'street',
   'min_value',
   'max_value',
@@ -213,7 +329,23 @@ function buildEmptyState() {
   const applied = Object.keys(active).filter((id) => id !== 'city');
   const actions = [];
 
-  if (relaxSuggestion && active[relaxSuggestion.id]) {
+  if (lastSuggestions.length) {
+    lastSuggestions.slice(0, 4).forEach((s) => {
+      const countText = s.transaction_count
+        ? ` · ${formatInteger(s.transaction_count)} ${s.transaction_count === 1 ? 'quitação' : 'quitações'}`
+        : '';
+      const label =
+        s.kind === 'nearby_number'
+          ? `Nº ${s.street_number}${countText}`
+          : s.kind === 'street'
+            ? `Ver toda a ${s.street}${countText}`
+            : `Buscar ${s.label}${countText}`;
+      actions.push({
+        label,
+        onClick: () => applySuggestion(s),
+      });
+    });
+  } else if (relaxSuggestion && active[relaxSuggestion.id]) {
     const { id, total } = relaxSuggestion;
     actions.push({
       label: `Remover "${chipLabel(id, active[id])}" · ${formatInteger(total)} quitações`,
@@ -243,12 +375,13 @@ function buildEmptyState() {
     href: active.city ? `/bairro?city=${encodeURIComponent(active.city)}` : '/bairro',
   });
 
-  return emptyState(
-    'Nenhuma quitação com esses filtros.',
-    'A base só tem ITBI quitado: um endereço sem venda registrada na janela não ' +
-      'aparece — o que não é o mesmo que não existir.',
-    actions
-  );
+  const hasNearby = lastSuggestions.some((s) => s.kind === 'nearby_number');
+  const hint = hasNearby
+    ? 'Encontramos quitações nesta rua, mas nenhuma registrada neste número exato. Veja a rua inteira ou números vizinhos abaixo.'
+    : 'A base só tem ITBI quitado: um endereço sem venda registrada na janela não '
+      + 'aparece — o que não é o mesmo que não existir.';
+
+  return emptyState('Nenhuma quitação com esses filtros.', hint, actions);
 }
 
 /* —— Renderização ————————————————————————————— */
@@ -444,7 +577,12 @@ async function search() {
       offset: currentPage * LIMIT,
     });
     totalResults = data.total;
-    relaxSuggestion = data.total === 0 ? await findRelaxable() : null;
+    lastParsedQuery = data.parsed_query || null;
+    lastSuggestions = data.suggestions || [];
+    relaxSuggestion =
+      data.total === 0 && !lastSuggestions.length ? await findRelaxable() : null;
+    renderChips();
+    renderSearchNotice();
     renderScope(data);
     renderTable(data.items);
     renderCards(data.items);
@@ -455,6 +593,9 @@ async function search() {
     $('prev').disabled = currentPage === 0;
     $('next').disabled = (currentPage + 1) * LIMIT >= totalResults;
   } catch (error) {
+    lastParsedQuery = null;
+    lastSuggestions = [];
+    renderSearchNotice();
     $('results-count').textContent = 'Erro ao buscar';
     $('results-scope').textContent = error.message;
   } finally {
@@ -480,6 +621,11 @@ async function init() {
   await loadNeighborhoodMedians($('city').value);
 
   applyView();
+
+  attachAddressAutocomplete($('street'), {
+    getCity: () => $('city').value,
+    onSelect: (item) => applySuggestion(item),
+  });
 
   $('filter-form').addEventListener('submit', (event) => {
     event.preventDefault();

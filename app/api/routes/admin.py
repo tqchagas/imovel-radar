@@ -9,16 +9,22 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.admin_auth import require_admin
 from app.db.session import get_db
-from app.domain.slugs import slugify
+from app.domain.address_query import parse_address_query
+from app.domain.slugs import slugify, street_search_tokens
 from app.models.portal_building import PortalBuilding
 from app.models.transaction import Transaction
 from app.services.condo_sync import sync_condos
 from app.services.itbi_condominium_match import match_itbi_condominiums
+from app.services.search import (
+    apply_transaction_address_filters,
+    postal_code_clause,
+    text_tokens_clause,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(
@@ -155,16 +161,90 @@ def list_condominiums(
         .where(PortalBuilding.city == city, PortalBuilding.source == "quintoandar")
     )
     if q.strip():
-        pattern = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
+        raw_q = q.strip()
+        pattern = f"%{raw_q}%"
+        parsed = parse_address_query(raw_q)
+
+        def _building_number_clause(num_key: str):
+            return or_(
+                PortalBuilding.number_key == num_key,
+                func.replace(PortalBuilding.number_key, "_", "") == num_key,
+                func.lower(func.trim(PortalBuilding.street_number)) == num_key,
+            )
+
+        if parsed.street_tokens and parsed.street_number_key:
+            street_clause = text_tokens_clause(
+                PortalBuilding.street_key,
+                parsed.street_tokens,
+                sep="_",
+                include_variants=True,
+            )
+            split_match = and_(street_clause, _building_number_clause(parsed.street_number_key))
+            if parsed.postal_code_digits:
+                split_match = and_(
+                    split_match,
+                    postal_code_clause(PortalBuilding.postal_code, parsed.postal_code_digits),
+                )
+            if parsed.number_was_implicit:
+                whole_clause = text_tokens_clause(
+                    PortalBuilding.street_key,
+                    street_search_tokens(raw_q),
+                    sep="_",
+                    include_variants=True,
+                )
+                stmt = stmt.where(
+                    or_(split_match, whole_clause) if whole_clause is not None else split_match
+                )
+            else:
+                stmt = stmt.where(split_match)
+        elif parsed.postal_code_digits and not parsed.street_tokens and not parsed.street_number_key:
+            stmt = stmt.where(
+                or_(
+                    postal_code_clause(PortalBuilding.postal_code, parsed.postal_code_digits),
+                    PortalBuilding.external_id.ilike(pattern),
+                )
+            )
+        elif parsed.street_tokens:
+            street_clause = text_tokens_clause(
+                PortalBuilding.street_key,
+                parsed.street_tokens,
+                sep="_",
+                include_variants=True,
+            )
+            candidates = [
                 PortalBuilding.street.ilike(pattern),
-                PortalBuilding.street_number.ilike(pattern),
                 PortalBuilding.neighborhood.ilike(pattern),
                 PortalBuilding.postal_code.ilike(pattern),
                 PortalBuilding.external_id.ilike(pattern),
+            ]
+            if street_clause is not None:
+                candidates.insert(0, street_clause)
+            matched = or_(*candidates)
+            if parsed.postal_code_digits:
+                matched = and_(
+                    matched,
+                    postal_code_clause(PortalBuilding.postal_code, parsed.postal_code_digits),
+                )
+            stmt = stmt.where(matched)
+        elif parsed.street_number_key:
+            stmt = stmt.where(
+                or_(
+                    _building_number_clause(parsed.street_number_key),
+                    PortalBuilding.street_number.ilike(pattern),
+                    PortalBuilding.postal_code.ilike(pattern),
+                    PortalBuilding.external_id.ilike(pattern),
+                )
             )
-        )
+        else:
+            stmt = stmt.where(
+                or_(
+                    PortalBuilding.street.ilike(pattern),
+                    PortalBuilding.street_number.ilike(pattern),
+                    PortalBuilding.neighborhood.ilike(pattern),
+                    PortalBuilding.postal_code.ilike(pattern),
+                    PortalBuilding.external_id.ilike(pattern),
+                )
+            )
     if association == "associated":
         stmt = stmt.where(associations.c.building_id.is_not(None))
     elif association == "unassociated":
@@ -289,7 +369,31 @@ def list_matches(
     if status != "all":
         stmt = stmt.where(Transaction.condo_match_status == status)
     if q.strip():
-        stmt = stmt.where(Transaction.raw_address.ilike(f"%{q.strip()}%"))
+        raw_q = q.strip()
+        pattern = f"%{raw_q}%"
+        parsed = parse_address_query(raw_q)
+        if parsed.street_number_key or parsed.complement_tokens or parsed.postal_code_digits:
+            structured = apply_transaction_address_filters(
+                select(Transaction.id), parsed
+            ).whereclause
+            if parsed.number_was_implicit and structured is not None:
+                whole_clause = text_tokens_clause(
+                    Transaction.street_search, street_search_tokens(raw_q)
+                )
+                stmt = stmt.where(
+                    or_(structured, whole_clause) if whole_clause is not None else structured
+                )
+            elif structured is not None:
+                stmt = stmt.where(structured)
+        else:
+            street_clause = text_tokens_clause(Transaction.street_search, parsed.street_tokens)
+            clauses = [
+                Transaction.neighborhood.ilike(pattern),
+                Transaction.raw_address.ilike(pattern),
+            ]
+            if street_clause is not None:
+                clauses.insert(0, street_clause)
+            stmt = stmt.where(or_(*clauses))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(
         stmt.order_by(Transaction.id.desc()).limit(limit).offset(offset)

@@ -30,7 +30,8 @@ from app.domain.opportunities import (
     build_calibration,
     compute_opportunity,
 )
-from app.domain.slugs import address_key, street_key
+from app.domain.address_query import merge_address_filters
+from app.domain.slugs import address_key, street_key, street_number_key
 from app.models.auction_property import AuctionAppraisal, AuctionProperty
 from app.models.portal_building import PortalBuilding
 from app.models.registry_address import RegistryAddress
@@ -77,7 +78,11 @@ def sugerir_coordenada(
     outra cidade a resposta honesta é não ter resposta — inventar uma
     coordenada aqui é o modo de falha que este desenho existe para evitar.
     """
-    chave_rua, chave_numero = street_key(street), address_key(number)
+    parsed = merge_address_filters(street=street, street_number=number)
+    chave_rua = street_key(parsed.street or street)
+    chave_numero = address_key(parsed.street_number or number) or street_number_key(
+        parsed.street_number or number
+    )
     if not chave_rua or not chave_numero or address_key(city) != "belo_horizonte":
         return None
 

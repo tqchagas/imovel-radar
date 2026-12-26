@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
 from datetime import date
 
-from app.domain.slugs import street_search_text
+from app.domain.complement import complement_search_text
+from app.domain.slugs import street_number_key, street_search_text
 
 
 @dataclass
@@ -26,9 +27,13 @@ class ParsedTransaction:
     calc_base_value: float
     zoning: str | None
     settlement_date: date
-    # Derivada, não lida do arquivo: o loader insere `__dict__` direto, então
-    # a coluna normalizada tem que estar aqui para chegar ao banco.
+    # Derivadas, não lidas do arquivo: o loader insere `__dict__` direto, então
+    # as colunas normalizadas precisam nascer aqui para chegar ao banco.
     street_search: str | None = field(init=False, default=None)
+    street_number_key: str | None = field(init=False, default=None)
+    complement_search: str | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self.street_search = street_search_text(self.street)
+        self.street_number_key = street_number_key(self.street_number)
+        self.complement_search = complement_search_text(self.complement)

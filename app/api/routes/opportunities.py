@@ -1,17 +1,18 @@
 """Listing opportunities: active listings priced below their ITBI reference."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.domain.address_query import parse_address_query
 from app.domain.opportunities import CONFIDENCE_ORDER, SCORE_BANDS, score_band
 from app.domain.flip_opportunities import (
     COMPLEMENTARY_NEIGHBORHOODS,
     MIN_COMPARABLES,
     PRIORITY_NEIGHBORHOODS,
 )
-from app.domain.slugs import address_key
+from app.domain.slugs import address_key, street_search_tokens
 from app.models.market_comparable import MarketComparable
 from app.schemas.opportunities import (
     NeighborhoodCountOut,
@@ -22,6 +23,7 @@ from app.schemas.opportunities import (
 )
 from app.schemas.flip_opportunities import FlipOpportunityListOut, FlipOpportunityOut
 from app.services.flip_opportunities import list_flip_opportunities
+from app.services.search import text_tokens_clause
 
 router = APIRouter()
 
@@ -54,6 +56,70 @@ def _calculated() -> Select:
     )
 
 
+def _apply_listing_address_query(stmt: Select, q: str) -> Select:
+    raw_q = q.strip()
+    if not raw_q:
+        return stmt
+    parsed = parse_address_query(raw_q)
+    pattern = f"%{raw_q}%"
+
+    def _num_clause(num_key: str):
+        return or_(
+            MarketComparable.numero_normalizado == num_key,
+            func.replace(MarketComparable.numero_normalizado, "_", "") == num_key,
+            func.lower(func.trim(MarketComparable.numero)) == num_key,
+        )
+
+    if parsed.street_tokens and parsed.street_number_key:
+        street_clause = text_tokens_clause(
+            MarketComparable.rua_normalizada,
+            parsed.street_tokens,
+            sep="_",
+            include_variants=True,
+        )
+        split_match = and_(street_clause, _num_clause(parsed.street_number_key))
+        if parsed.number_was_implicit:
+            whole_clause = text_tokens_clause(
+                MarketComparable.rua_normalizada,
+                street_search_tokens(raw_q),
+                sep="_",
+                include_variants=True,
+            )
+            return stmt.where(
+                or_(split_match, whole_clause) if whole_clause is not None else split_match
+            )
+        return stmt.where(split_match)
+
+    if parsed.street_tokens:
+        street_clause = text_tokens_clause(
+            MarketComparable.rua_normalizada,
+            parsed.street_tokens,
+            sep="_",
+            include_variants=True,
+        )
+        neigh_key = address_key(raw_q)
+        clauses = [
+            MarketComparable.condo_name.ilike(pattern),
+            MarketComparable.bairro.ilike(pattern),
+        ]
+        if street_clause is not None:
+            clauses.insert(0, street_clause)
+        if neigh_key:
+            clauses.append(MarketComparable.bairro_normalizado.like(f"%{neigh_key}%"))
+        return stmt.where(or_(*clauses))
+
+    if parsed.street_number_key:
+        return stmt.where(_num_clause(parsed.street_number_key))
+
+    return stmt.where(
+        or_(
+            MarketComparable.rua.ilike(pattern),
+            MarketComparable.condo_name.ilike(pattern),
+            MarketComparable.bairro.ilike(pattern),
+        )
+    )
+
+
 def _filtered(
     city: str | None,
     neighborhood: str | None,
@@ -65,12 +131,15 @@ def _filtered(
     min_nota: int | None,
     max_preco: float | None,
     com_qpreco: bool | None,
+    q: str | None = None,
 ) -> Select:
     stmt = _calculated()
     if city:
         stmt = stmt.where(MarketComparable.cidade_normalizada == address_key(city))
     if neighborhood:
         stmt = stmt.where(MarketComparable.bairro_normalizado == address_key(neighborhood))
+    if q and q.strip():
+        stmt = _apply_listing_address_query(stmt, q)
     if source:
         stmt = stmt.where(MarketComparable.source == source)
     if tipo_imovel:
@@ -182,6 +251,7 @@ def _to_out(row: MarketComparable) -> OpportunityOut:
 def list_opportunities(
     city: str | None = None,
     neighborhood: str | None = None,
+    q: str | None = None,
     source: str | None = None,
     tipo_imovel: str | None = None,
     confianca: str | None = None,
@@ -219,6 +289,7 @@ def list_opportunities(
         min_nota,
         max_preco,
         com_qpreco,
+        q,
     )
     # As contagens da legenda saem antes do recorte por faixa: a legenda mostra
     # de onde a seleção veio, e sumir com as outras faixas ao clicar numa delas
@@ -349,6 +420,7 @@ def list_flip_opportunity_items(
 def list_opportunity_points(
     city: str | None = None,
     neighborhood: str | None = None,
+    q: str | None = None,
     source: str | None = None,
     tipo_imovel: str | None = None,
     confianca: str | None = None,
@@ -370,7 +442,7 @@ def list_opportunity_points(
     """
     stmt = _filtered(
         city, neighborhood, source, tipo_imovel, confianca, min_confianca,
-        min_desconto_pct, min_nota, max_preco, com_qpreco,
+        min_desconto_pct, min_nota, max_preco, com_qpreco, q,
     ).where(MarketComparable.lat.is_not(None), MarketComparable.lon.is_not(None))
     if faixa:
         piso, teto = _band_bounds(faixa)

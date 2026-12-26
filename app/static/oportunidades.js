@@ -574,6 +574,8 @@ function render() {
 function currentParams() {
   const params = { page, page_size: PAGE_SIZE, sort: $('sort').value };
   if (city) params.city = city;
+  const q = $('q') ? $('q').value.trim() : '';
+  if (q) params.q = q;
   const neighborhood = $('neighborhood').value.trim();
   if (neighborhood) params.neighborhood = neighborhood;
   const source = $('source').value;
@@ -649,6 +651,12 @@ async function init() {
     page = 1;
     load();
   });
+  if ($('q')) {
+    $('q').addEventListener('search', () => {
+      page = 1;
+      load();
+    });
+  }
   $('prev').addEventListener('click', () => {
     page = Math.max(1, page - 1);
     load();

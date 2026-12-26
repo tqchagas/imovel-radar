@@ -20,7 +20,7 @@
       <div class="filter-row">
         <div class="search-input">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#0C3B36" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
-          <input id="street" type="text" placeholder="Rua, número ou complemento" aria-label="Rua">
+          <input id="street" type="text" placeholder="Rua, número, complemento ou CEP" aria-label="Rua, número, complemento ou CEP" autocomplete="off">
         </div>
 
         <div class="select-wrap">
@@ -40,7 +40,6 @@
             <option value="">Todos os tipos</option>
             <option value="AP">Apartamento</option>
             <option value="AC">Apartamento comercial</option>
-            <option value="AP">Apartamento</option>
             <option value="BA">Barracão</option>
             <option value="BC">Barracão comercial</option>
             <option value="CA">Casa</option>
@@ -63,6 +62,14 @@
         <div class="field">
           <label for="street_number">Número</label>
           <input id="street_number" type="text" placeholder="512">
+        </div>
+        <div class="field">
+          <label for="complement">Complemento</label>
+          <input id="complement" type="text" placeholder="Apto 402">
+        </div>
+        <div class="field">
+          <label for="postal_code">CEP</label>
+          <input id="postal_code" type="text" placeholder="30140-000">
         </div>
         <div class="field">
           <label for="occupation_type">Ocupação</label>
@@ -103,6 +110,7 @@
     </form>
 
     <div class="active-filters" id="active-filters"></div>
+    <div class="search-notice" id="search-notice" hidden></div>
 
     <div class="results-header">
       <div>

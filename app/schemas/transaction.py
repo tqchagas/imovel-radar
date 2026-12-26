@@ -1,6 +1,8 @@
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.search import ParsedQueryOut, SearchSuggestionOut
 
 
 class TransactionOut(BaseModel):
@@ -50,6 +52,8 @@ class TransactionList(BaseModel):
     items: list[TransactionOut]
     # Mesma para a página inteira; repetir por item só engordaria a resposta.
     correction_reference: date | None = None
+    parsed_query: ParsedQueryOut | None = None
+    suggestions: list[SearchSuggestionOut] = Field(default_factory=list)
 
 
 class UploadResult(BaseModel):

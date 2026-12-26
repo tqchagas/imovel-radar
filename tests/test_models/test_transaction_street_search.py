@@ -33,10 +33,27 @@ def _campos_obrigatorios() -> dict:
 def test_orm_preenche_street_search():
     tx = Transaction(street="AVE AUGUSTO DE LIMA", **_campos_obrigatorios())
     assert tx.street_search == "avenida augusto de lima"
+    assert tx.street_number_key == "100"
+    assert tx.complement_search is None
+
+
+def test_orm_preenche_numero_e_complemento_normalizados():
+    campos = _campos_obrigatorios()
+    campos["street_number"] = "0123-A"
+    campos["complement"] = "Apto. 402 - Bloco B"
+    tx = Transaction(street="RUA DR. VIRGILIO UCHOA", **campos)
+    assert tx.street_search == "rua doutor virgilio uchoa"
+    assert tx.street_number_key == "123a"
+    assert tx.complement_search == "apt 402 bloco b"
 
 
 def test_linha_da_ingestao_ja_traz_street_search():
     # A ingestão insere pelo Core (`insert(Transaction), chunk`), que não passa
-    # pelo ORM: o valor precisa vir pronto no dicionário.
-    parsed = ParsedTransaction(street="Rua José Bonifácio", **_campos_obrigatorios())
+    # pelo ORM: os valores precisam vir prontos no dicionário.
+    campos = _campos_obrigatorios()
+    campos["street_number"] = "0042 B"
+    campos["complement"] = "Apartamento 301"
+    parsed = ParsedTransaction(street="Rua José Bonifácio", **campos)
     assert parsed.__dict__["street_search"] == "rua jose bonifacio"
+    assert parsed.__dict__["street_number_key"] == "42b"
+    assert parsed.__dict__["complement_search"] == "apt 301"

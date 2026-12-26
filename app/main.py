@@ -17,6 +17,7 @@ from app.api.routes.flips import router as flips_router
 from app.api.routes.auctions import router as auctions_router
 from app.api.routes.opportunities import router as opportunities_router
 from app.api.routes.properties import router as properties_router
+from app.api.routes.search import router as search_router
 from app.api.routes.stats import router as stats_router
 from app.api.routes.sitemap import router as sitemap_router
 from app.api.routes.transactions import router as transactions_router
@@ -46,6 +47,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="ImovelRadar API", lifespan=lifespan)
 app.include_router(transactions_router)
+app.include_router(search_router)
 app.include_router(admin_auth_router, include_in_schema=False)
 app.include_router(admin_router, include_in_schema=False)
 app.include_router(properties_router)
