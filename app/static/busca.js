@@ -79,6 +79,8 @@ let neighborhoodMedians = new Map();
 let relaxSuggestion = null;
 let lastParsedQuery = null;
 let lastSuggestions = [];
+let searchSeq = 0;
+let isLoading = false;
 
 const filterValues = () =>
   Object.fromEntries(
@@ -384,6 +386,135 @@ function buildEmptyState() {
   return emptyState('Nenhuma quitação com esses filtros.', hint, actions);
 }
 
+/* —— Carregamento (skeletons + progresso) ———————— */
+
+const SKELETON_WIDTHS = [
+  ['74%', '46%', '68%', '76px'],
+  ['86%', '38%', '56%', '64px'],
+  ['64%', '52%', '74%', '82px'],
+  ['80%', '42%', '62%', '70px'],
+  ['70%', '50%', '66%', '76px'],
+  ['88%', '36%', '58%', '64px'],
+  ['68%', '48%', '72%', '78px'],
+  ['78%', '40%', '60%', '72px'],
+];
+
+function skeletonBar(width, extraClass = '') {
+  const bar = el('span', `skeleton-bar ${extraClass}`.trim());
+  bar.style.width = width;
+  return bar;
+}
+
+function renderTableSkeleton(rows = 8) {
+  const tbody = $('results-body');
+  tbody.innerHTML = '';
+
+  for (let i = 0; i < rows; i += 1) {
+    const [addrW, subW, neighW, tagW] = SKELETON_WIDTHS[i % SKELETON_WIDTHS.length];
+    const row = el('tr', 'skeleton-row');
+    row.setAttribute('aria-hidden', 'true');
+
+    const dateTd = el('td', 'numeric');
+    dateTd.appendChild(skeletonBar('68px'));
+    row.appendChild(dateTd);
+
+    const addrTd = el('td');
+    const stack = el('div', 'skeleton-stack');
+    stack.append(skeletonBar(addrW), skeletonBar(subW, 'sm'));
+    addrTd.appendChild(stack);
+    row.appendChild(addrTd);
+
+    const neighTd = el('td');
+    neighTd.appendChild(skeletonBar(neighW));
+    row.appendChild(neighTd);
+
+    const typeTd = el('td');
+    typeTd.appendChild(skeletonBar(tagW, 'pill'));
+    row.appendChild(typeTd);
+
+    const areaTd = el('td', 'numeric');
+    areaTd.appendChild(skeletonBar('44px'));
+    row.appendChild(areaTd);
+
+    const valTd = el('td', 'numeric');
+    valTd.appendChild(skeletonBar('88px'));
+    row.appendChild(valTd);
+
+    const corrTd = el('td', 'numeric');
+    corrTd.appendChild(skeletonBar('88px'));
+    row.appendChild(corrTd);
+
+    const m2Td = el('td', 'numeric');
+    m2Td.appendChild(skeletonBar('72px'));
+    row.appendChild(m2Td);
+
+    const deltaTd = el('td', 'numeric');
+    deltaTd.appendChild(skeletonBar('58px', 'pill'));
+    row.appendChild(deltaTd);
+
+    tbody.appendChild(row);
+  }
+}
+
+function renderCardsSkeleton(count = 6) {
+  const grid = $('cards-view');
+  grid.innerHTML = '';
+
+  for (let i = 0; i < count; i += 1) {
+    const [addrW, subW] = SKELETON_WIDTHS[i % SKELETON_WIDTHS.length];
+    const card = el('div', 'result-card skeleton-card');
+    card.setAttribute('aria-hidden', 'true');
+
+    const top = el('div', 'result-card-top');
+    top.append(skeletonBar('82px', 'pill'), skeletonBar('68px', 'sm'));
+
+    const head = el('div', 'skeleton-stack');
+    head.append(skeletonBar(addrW), skeletonBar(subW, 'sm'));
+
+    const foot = el('div', 'result-card-foot');
+    foot.append(skeletonBar('54px', 'sm'), skeletonBar('78px', 'sm'));
+    const push = el('span', 'push');
+    push.appendChild(skeletonBar('56px', 'pill'));
+    foot.appendChild(push);
+
+    card.append(top, head, skeletonBar('52%', 'lg'), skeletonBar('36%', 'sm'), foot);
+    grid.appendChild(card);
+  }
+}
+
+function setLoading(loading) {
+  isLoading = loading;
+  const countEl = $('results-count');
+  const searchBtn = $('search');
+
+  $('table-view').setAttribute('aria-busy', String(loading));
+  $('cards-view').setAttribute('aria-busy', String(loading));
+  $('table-loading-bar').hidden = !loading;
+  $('cards-loading-bar').hidden = !(loading && view === 'cards');
+
+  if (loading) {
+    countEl.classList.add('is-loading');
+    countEl.innerHTML = '';
+    countEl.append(el('span', 'spinner'), document.createTextNode('Buscando quitações…'));
+    $('results-scope').textContent = 'Consultando registros de ITBI quitado…';
+
+    searchBtn.disabled = true;
+    searchBtn.innerHTML = '';
+    searchBtn.append(el('span', 'btn-spinner'), document.createTextNode('Buscando…'));
+
+    $('page-info').textContent = 'Carregando página…';
+    $('prev').disabled = true;
+    $('next').disabled = true;
+
+    renderTableSkeleton();
+    renderCardsSkeleton();
+  } else {
+    countEl.classList.remove('is-loading');
+    searchBtn.disabled = false;
+    searchBtn.textContent = 'Buscar';
+  }
+}
+
 /* —— Renderização ————————————————————————————— */
 
 function renderTable(items) {
@@ -500,6 +631,7 @@ function renderCards(items) {
 function applyView() {
   $('table-view').hidden = view !== 'tabela';
   $('cards-view').hidden = view !== 'cards';
+  $('cards-loading-bar').hidden = !(isLoading && view === 'cards');
   $('view-table').setAttribute('aria-pressed', String(view === 'tabela'));
   $('view-cards').setAttribute('aria-pressed', String(view === 'cards'));
 }
@@ -565,9 +697,10 @@ async function loadNeighborhoodMedians(city) {
 }
 
 async function search() {
+  const seq = ++searchSeq;
   writeUrl();
   renderChips();
-  $('search').disabled = true;
+  setLoading(true);
 
   try {
     const data = await fetchJson('/transactions', {
@@ -576,11 +709,14 @@ async function search() {
       limit: LIMIT,
       offset: currentPage * LIMIT,
     });
+    if (seq !== searchSeq) return;
     totalResults = data.total;
     lastParsedQuery = data.parsed_query || null;
     lastSuggestions = data.suggestions || [];
     relaxSuggestion =
       data.total === 0 && !lastSuggestions.length ? await findRelaxable() : null;
+    if (seq !== searchSeq) return;
+    setLoading(false);
     renderChips();
     renderSearchNotice();
     renderScope(data);
@@ -593,18 +729,22 @@ async function search() {
     $('prev').disabled = currentPage === 0;
     $('next').disabled = (currentPage + 1) * LIMIT >= totalResults;
   } catch (error) {
+    if (seq !== searchSeq) return;
+    setLoading(false);
     lastParsedQuery = null;
     lastSuggestions = [];
     renderSearchNotice();
     $('results-count').textContent = 'Erro ao buscar';
     $('results-scope').textContent = error.message;
-  } finally {
-    $('search').disabled = false;
+    $('results-body').innerHTML = '';
+    $('cards-view').innerHTML = '';
   }
 }
 
 async function init() {
   document.querySelectorAll('.select-wrap').forEach((wrap) => wrap.appendChild(chevron()));
+  applyView();
+  setLoading(true);
 
   const defaultCity = await mountChrome('busca');
 

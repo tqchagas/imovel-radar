@@ -114,8 +114,8 @@
 
     <div class="results-header">
       <div>
-        <p class="results-count" id="results-count">Carregando…</p>
-        <div class="results-scope" id="results-scope"></div>
+        <p class="results-count" id="results-count" aria-live="polite">Buscando quitações…</p>
+        <div class="results-scope" id="results-scope">Consultando registros de ITBI quitado…</div>
       </div>
       <div class="results-tools">
         <div class="select-wrap ghost">
@@ -134,6 +134,7 @@
     </div>
 
     <div class="table-panel" id="table-view">
+      <div class="loading-bar" id="table-loading-bar" hidden></div>
       <table>
         <thead>
           <tr>
@@ -152,6 +153,7 @@
       </table>
     </div>
 
+    <div class="loading-bar loading-bar-cards" id="cards-loading-bar" hidden></div>
     <div class="card-grid" id="cards-view" hidden></div>
 
     <div class="pagination">
