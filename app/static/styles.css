@@ -1265,11 +1265,202 @@ tbody tr.clickable:hover {
   }
 }
 
+@keyframes ir-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ir-radar-pulse {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes ir-dot-pulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
 .results-count.is-loading {
   display: inline-flex;
   align-items: center;
   gap: 10px;
   color: var(--petroleo);
+}
+
+.results-tools.is-loading {
+  opacity: 0.5;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.results-stage {
+  position: relative;
+}
+
+.results-stage.is-loading {
+  min-height: 400px;
+}
+
+.results-stage .table-panel,
+.results-stage .card-grid,
+.results-stage .pagination {
+  transition: filter 0.2s ease, opacity 0.2s ease;
+}
+
+.results-stage.is-loading .table-panel,
+.results-stage.is-loading .card-grid,
+.results-stage.is-loading .pagination {
+  filter: grayscale(0.85);
+  opacity: 0.42;
+  pointer-events: none;
+  user-select: none;
+}
+
+.results-loading-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  background: rgba(218, 215, 206, 0.56);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  border-radius: var(--r-painel);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 64px 20px;
+  animation: ir-fade-in 0.16s ease-out;
+}
+
+.results-loading-card {
+  position: sticky;
+  top: 34vh;
+  background: var(--superficie);
+  border: 1px solid var(--borda-forte);
+  border-radius: 6px;
+  padding: 24px 30px 22px;
+  width: 100%;
+  max-width: 360px;
+  box-shadow:
+    0 14px 36px rgba(18, 33, 29, 0.14),
+    0 2px 8px rgba(18, 33, 29, 0.06);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.radar-loader {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(12, 59, 54, 0.06);
+  border: 1px solid rgba(12, 59, 54, 0.22);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.radar-ring {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  border: 2px solid var(--petroleo);
+  animation: ir-radar-pulse 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.radar-ring-2 {
+  animation-delay: 0.9s;
+}
+
+.radar-sweep {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    rgba(12, 59, 54, 0.38) 0deg,
+    rgba(12, 59, 54, 0.08) 55deg,
+    transparent 95deg
+  );
+  animation: ir-spin 1.25s linear infinite;
+}
+
+.radar-dot {
+  position: relative;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--petroleo);
+  box-shadow: 0 0 0 3px var(--superficie);
+  z-index: 1;
+}
+
+.results-loading-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.results-loading-copy strong {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--tinta);
+}
+
+.results-loading-copy > span {
+  font-size: 13px;
+  color: var(--musgo);
+  line-height: 1.35;
+}
+
+.loading-dots span {
+  display: inline-block;
+  animation: ir-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.loading-dots span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.loading-dots span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+.loading-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--realce);
+  overflow: hidden;
+  position: relative;
+}
+
+.loading-track-bar {
+  width: 55%;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--petroleo);
+  animation: ir-loading-bar 1.25s ease-in-out infinite;
+  transform-origin: left center;
 }
 
 .spinner {
@@ -1301,7 +1492,7 @@ tbody tr.clickable:hover {
   left: 0;
   right: 0;
   height: 3px;
-  background: rgba(12, 59, 54, 0.12);
+  background: rgba(12, 59, 54, 0.14);
   overflow: hidden;
   z-index: 2;
 }
@@ -1326,9 +1517,9 @@ tbody tr.clickable:hover {
   display: block;
   height: 12px;
   border-radius: var(--r-tag);
-  background: linear-gradient(90deg, var(--realce) 25%, #e5e1d7 50%, var(--realce) 75%);
+  background: linear-gradient(90deg, #e7e3d9 25%, #d3cdc0 50%, #e7e3d9 75%);
   background-size: 200% 100%;
-  animation: ir-shimmer 1.4s ease-in-out infinite;
+  animation: ir-shimmer 1.3s ease-in-out infinite;
 }
 
 .skeleton-bar.sm {
@@ -1372,7 +1563,12 @@ tbody tr.clickable:hover {
   .spinner,
   .btn-spinner,
   .loading-bar::after,
-  .skeleton-bar {
+  .loading-track-bar,
+  .radar-ring,
+  .radar-sweep,
+  .loading-dots span,
+  .skeleton-bar,
+  .results-loading-overlay {
     animation: none;
   }
 }

@@ -81,6 +81,8 @@ let lastParsedQuery = null;
 let lastSuggestions = [];
 let searchSeq = 0;
 let isLoading = false;
+let hasRenderedResults = false;
+let slowLoadingTimer = null;
 
 const filterValues = () =>
   Object.fromEntries(
@@ -482,21 +484,51 @@ function renderCardsSkeleton(count = 6) {
   }
 }
 
+function loadingSubtitle() {
+  const filters = filterValues();
+  if (filters.street) return `Procurando por "${filters.street.trim()}" na base de ITBI`;
+  if (filters.neighborhood) return `Consultando quitações em ${filters.neighborhood}`;
+  if (filters.city) return `Consultando quitações em ${window.IR.cityLabel(filters.city)}`;
+  return 'Consultando registros de ITBI quitado';
+}
+
 function setLoading(loading) {
   isLoading = loading;
   const countEl = $('results-count');
   const searchBtn = $('search');
+  const stage = $('results-stage');
+  const overlay = $('results-loading-overlay');
+  const tools = $('results-tools');
 
+  if (slowLoadingTimer) {
+    window.clearTimeout(slowLoadingTimer);
+    slowLoadingTimer = null;
+  }
+
+  stage.classList.toggle('is-loading', loading);
+  stage.setAttribute('aria-busy', String(loading));
+  overlay.hidden = !loading;
+  tools.classList.toggle('is-loading', loading);
+  $('sort').disabled = loading;
   $('table-view').setAttribute('aria-busy', String(loading));
   $('cards-view').setAttribute('aria-busy', String(loading));
   $('table-loading-bar').hidden = !loading;
   $('cards-loading-bar').hidden = !(loading && view === 'cards');
 
   if (loading) {
+    const subtitle = loadingSubtitle();
+    $('loading-subtitle').textContent = subtitle;
+    slowLoadingTimer = window.setTimeout(() => {
+      if (isLoading) {
+        $('loading-subtitle').textContent =
+          'Ainda consultando a base de ITBI, só mais um instante…';
+      }
+    }, 2500);
+
     countEl.classList.add('is-loading');
     countEl.innerHTML = '';
     countEl.append(el('span', 'spinner'), document.createTextNode('Buscando quitações…'));
-    $('results-scope').textContent = 'Consultando registros de ITBI quitado…';
+    $('results-scope').textContent = `${subtitle}…`;
 
     searchBtn.disabled = true;
     searchBtn.innerHTML = '';
@@ -506,8 +538,10 @@ function setLoading(loading) {
     $('prev').disabled = true;
     $('next').disabled = true;
 
-    renderTableSkeleton();
-    renderCardsSkeleton();
+    if (!hasRenderedResults) {
+      renderTableSkeleton();
+      renderCardsSkeleton();
+    }
   } else {
     countEl.classList.remove('is-loading');
     searchBtn.disabled = false;
@@ -716,6 +750,7 @@ async function search() {
     relaxSuggestion =
       data.total === 0 && !lastSuggestions.length ? await findRelaxable() : null;
     if (seq !== searchSeq) return;
+    hasRenderedResults = true;
     setLoading(false);
     renderChips();
     renderSearchNotice();
@@ -730,6 +765,7 @@ async function search() {
     $('next').disabled = (currentPage + 1) * LIMIT >= totalResults;
   } catch (error) {
     if (seq !== searchSeq) return;
+    hasRenderedResults = false;
     setLoading(false);
     lastParsedQuery = null;
     lastSuggestions = [];

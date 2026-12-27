@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=2">
 </head>
 <body>
   <main class="wrap page">
@@ -117,9 +117,9 @@
         <p class="results-count" id="results-count" aria-live="polite">Buscando quitações…</p>
         <div class="results-scope" id="results-scope">Consultando registros de ITBI quitado…</div>
       </div>
-      <div class="results-tools">
+      <div class="results-tools is-loading" id="results-tools">
         <div class="select-wrap ghost">
-          <select id="sort" aria-label="Ordenação">
+          <select id="sort" aria-label="Ordenação" disabled>
             <option value="date_desc">Mais recentes</option>
             <option value="m2_desc">Maior R$/m²</option>
             <option value="m2_asc">Menor R$/m²</option>
@@ -133,37 +133,57 @@
       </div>
     </div>
 
-    <div class="table-panel" id="table-view">
-      <div class="loading-bar" id="table-loading-bar" hidden></div>
-      <table>
-        <thead>
-          <tr>
-            <th>Data</th>
-            <th>Endereço</th>
-            <th>Bairro</th>
-            <th>Tipo</th>
-            <th class="numeric">Área</th>
-            <th class="numeric">Valor declarado</th>
-            <th class="numeric">Valor hoje<span class="th-sub" id="th-corrigido"></span></th>
-            <th class="numeric">R$/m²</th>
-            <th class="numeric">vs. bairro</th>
-          </tr>
-        </thead>
-        <tbody id="results-body"></tbody>
-      </table>
-    </div>
+    <div class="results-stage is-loading" id="results-stage" aria-busy="true">
+      <div class="results-loading-overlay" id="results-loading-overlay" role="status" aria-live="polite">
+        <div class="results-loading-card">
+          <div class="radar-loader" aria-hidden="true">
+            <span class="radar-ring"></span>
+            <span class="radar-ring radar-ring-2"></span>
+            <span class="radar-sweep"></span>
+            <span class="radar-dot"></span>
+          </div>
+          <div class="results-loading-copy">
+            <strong id="loading-title">Buscando quitações<span class="loading-dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></strong>
+            <span id="loading-subtitle">Consultando registros de ITBI quitado</span>
+          </div>
+          <div class="loading-track" aria-hidden="true">
+            <div class="loading-track-bar"></div>
+          </div>
+        </div>
+      </div>
 
-    <div class="loading-bar loading-bar-cards" id="cards-loading-bar" hidden></div>
-    <div class="card-grid" id="cards-view" hidden></div>
+      <div class="table-panel" id="table-view">
+        <div class="loading-bar" id="table-loading-bar"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>Data</th>
+              <th>Endereço</th>
+              <th>Bairro</th>
+              <th>Tipo</th>
+              <th class="numeric">Área</th>
+              <th class="numeric">Valor declarado</th>
+              <th class="numeric">Valor hoje<span class="th-sub" id="th-corrigido"></span></th>
+              <th class="numeric">R$/m²</th>
+              <th class="numeric">vs. bairro</th>
+            </tr>
+          </thead>
+          <tbody id="results-body"></tbody>
+        </table>
+      </div>
 
-    <div class="pagination">
-      <button class="btn btn-secondary btn-sm" type="button" id="prev" disabled>Anterior</button>
-      <span id="page-info">Página 1</span>
-      <button class="btn btn-secondary btn-sm" type="button" id="next" disabled>Próxima</button>
+      <div class="loading-bar loading-bar-cards" id="cards-loading-bar" hidden></div>
+      <div class="card-grid" id="cards-view" hidden></div>
+
+      <div class="pagination">
+        <button class="btn btn-secondary btn-sm" type="button" id="prev" disabled>Anterior</button>
+        <span id="page-info">Carregando página…</span>
+        <button class="btn btn-secondary btn-sm" type="button" id="next" disabled>Próxima</button>
+      </div>
     </div>
   </main>
 
   <script src="/static/common.js"></script>
-  <script src="/static/busca.js"></script>
+  <script src="/static/busca.js?v=2"></script>
 </body>
 </html>
